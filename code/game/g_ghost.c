@@ -97,6 +97,7 @@ static int gh_coneStart[MAX_CLIENTS];
 static int gh_inCone[MAX_CLIENTS];
 static int gh_lastWarn[MAX_CLIENTS];
 static int gh_turretWarn;
+static int gh_turretLastThink;
 
 static qboolean GH_CvarOn( void ) {
 	char buf[8];
@@ -1002,8 +1003,15 @@ void NW_GhostSpawnTurret( int wave ) {
 
 static void GH_DetectorThink( void ) {
 	int i, h;
+	int delta;
 	gentity_t *det;
 	vec3_t fwd, right, up;
+
+	delta = level.time - gh_turretLastThink;
+	if ( delta <= 0 || delta > 200 ) {
+		delta = 50;
+	}
+	gh_turretLastThink = level.time;
 
 	for ( h = 0; h < level.maxclients; h++ ) {
 		gh_inCone[h] = 0;
@@ -1029,7 +1037,7 @@ static void GH_DetectorThink( void ) {
 			}
 			continue;
 		}
-		det->s.angles[YAW] += 2.0f;
+		det->s.angles[YAW] += 0.04f * delta;
 		if ( det->s.angles[YAW] > 360.0f ) {
 			det->s.angles[YAW] -= 360.0f;
 		}
