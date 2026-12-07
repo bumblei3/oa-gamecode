@@ -210,6 +210,21 @@ void NW_GhostReset( void ) {
 static void GH_EmpCostAndCd( int loadout, int *cost, int *cd );
 static int GH_LockCost( int loadout );
 
+/* Loadout starting energy, clamped to the server-side energy max. */
+static int GH_LoadoutStartEnergy( int loadout ) {
+	int energy;
+	switch ( loadout ) {
+		case GH_LOADOUT_INFILTRATOR: energy = 80; break;
+		case GH_LOADOUT_SABOTEUR: energy = 70; break;
+		case GH_LOADOUT_SPECTRE: energy = 90; break;
+		default: energy = gh_cvar_start; break;
+	}
+	if ( energy > gh_cvar_max ) {
+		energy = gh_cvar_max;
+	}
+	return energy;
+}
+
 void NW_GhostAnnounceKit( void ) {
 	char buf[8];
 	int lo, energy;
@@ -231,12 +246,7 @@ void NW_GhostAnnounceKit( void ) {
 		trap_Cvar_Set( "g_ghost_loadout", va( "%i", lo ) );
 		G_Printf( "Ghost: loadout set to %i (%s)\n", lo, GH_LoadoutName( lo ) );
 	}
-	switch ( lo ) {
-		case GH_LOADOUT_INFILTRATOR: energy = 80; break;
-		case GH_LOADOUT_SABOTEUR: energy = 70; break;
-		case GH_LOADOUT_SPECTRE: energy = 90; break;
-		default: energy = gh_cvar_start; break;
-	}
+	energy = GH_LoadoutStartEnergy( lo );
 	G_Printf( "Ghost: kit ENERGY=%i (loadout %i)\n", energy, lo );
 	G_Printf( "Ghost: kit joined the Ghost team (loadout %i)\n", lo );
 	G_Printf( "Ghost: kit drain=%i/s regen=%i/s max=%i\n", gh_cvar_drain, gh_cvar_regen, gh_cvar_max );
@@ -293,12 +303,7 @@ void NW_GhostSpawn( gentity_t *ent ) {
 	}
 	id = GH_Id( ent );
 	// Loadout-specific starting energy
-	switch ( ent->client->pers.ghostLoadout ) {
-		case GH_LOADOUT_INFILTRATOR: gh_energy[id] = 80; break;
-		case GH_LOADOUT_SABOTEUR: gh_energy[id] = 70; break;
-		case GH_LOADOUT_SPECTRE: gh_energy[id] = 90; break;
-		default: gh_energy[id] = gh_cvar_start; break;
-	}
+	gh_energy[id] = GH_LoadoutStartEnergy( ent->client->pers.ghostLoadout );
 	G_Printf( "Ghost: %s ENERGY=%i (loadout %i)\n", ent->client->pers.netname, gh_energy[id], ent->client->pers.ghostLoadout );
 	gh_lastRegen[id] = level.time;
 	gh_empUntil[id] = 0;
