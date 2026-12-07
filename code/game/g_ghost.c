@@ -82,6 +82,7 @@ static int gh_stunUntil[MAX_CLIENTS];
 static int gh_lockUntil[MAX_CLIENTS];
 static int gh_lockCdUntil[MAX_CLIENTS];
 static int gh_lockFlying[MAX_CLIENTS];
+static int gh_lockPaid[MAX_CLIENTS];
 static int gh_ambushUntil[MAX_CLIENTS];
 static int gh_nukeCdUntil[MAX_CLIENTS];
 static int gh_multiCdUntil[MAX_CLIENTS];
@@ -207,6 +208,7 @@ void NW_GhostReset( void ) {
 }
 
 static void GH_EmpCostAndCd( int loadout, int *cost, int *cd );
+static int GH_LockCost( int loadout );
 
 void NW_GhostAnnounceKit( void ) {
 	char buf[8];
@@ -245,6 +247,12 @@ void NW_GhostAnnounceKit( void ) {
 		GH_EmpCostAndCd( lo, &emCost, &emCd );
 		trap_Cvar_Set( "g_ghost_emptest", "0" );
 		G_Printf( "Ghost: EMP cost=%i cd=%i (loadout %i)\n", emCost, emCd, lo );
+	}
+	/* Headless lockdown-cost probe (the cast needs a live bolt). */
+	trap_Cvar_VariableStringBuffer( "g_ghost_locktest", buf, sizeof( buf ) );
+	if ( atoi( buf ) ) {
+		trap_Cvar_Set( "g_ghost_locktest", "0" );
+		G_Printf( "Ghost: LOCK cost=%i cd=%i (loadout %i)\n", GH_LockCost( lo ), GH_LOCK_CD, lo );
 	}
 	if ( lo == GH_LOADOUT_SPECTRE ) {
 		G_Printf( "Ghost: hint SPECTRE H emp  K lock  N nuke  M scan\n" );
@@ -297,6 +305,7 @@ void NW_GhostSpawn( gentity_t *ent ) {
 	gh_lockUntil[id] = 0;
 	gh_lockCdUntil[id] = 0;
 	gh_lockFlying[id] = 0;
+	gh_lockPaid[id] = 0;
 	gh_ambushUntil[id] = 0;
 	gh_nukeCdUntil[id] = 0;
 	gh_multiCdUntil[id] = 0;
@@ -659,6 +668,14 @@ void Cmd_GhostEmp_f( gentity_t *ent ) {
 	GH_Sound( ent, "sound/ghost_emp.wav" );
 }
 
+/* Lockdown cost per loadout — shared by cast, miss-refund and tests. */
+static int GH_LockCost( int loadout ) {
+	if ( loadout == GH_LOADOUT_SABOTEUR ) {
+		return GH_LOCK_COST - 15;
+	}
+	return GH_LOCK_COST;
+}
+
 static void GH_LockRefund( gentity_t *owner ) {
 	int id;
 	if ( !owner || !owner->client ) {
@@ -672,7 +689,8 @@ static void GH_LockRefund( gentity_t *owner ) {
 		return;
 	}
 	gh_lockFlying[id] = 0;
-	gh_energy[id] += GH_LOCK_COST;
+	gh_energy[id] += gh_lockPaid[id] ? gh_lockPaid[id] : GH_LOCK_COST;
+	gh_lockPaid[id] = 0;
 	if ( gh_energy[id] > gh_cvar_max ) {
 		gh_energy[id] = gh_cvar_max;
 	}
@@ -688,6 +706,7 @@ static void GH_LockTarget( gentity_t *owner, gentity_t *targ ) {
 	int oid, tid;
 	oid = GH_Id( owner );
 	gh_lockFlying[oid] = 0;
+	gh_lockPaid[oid] = 0;
 	gh_lockCdUntil[oid] = level.time + GH_LOCK_CD;
 	targ->s.constantLight = GH_LOCK_LIGHT;
 	GH_LockBeam( targ );
@@ -745,8 +764,8 @@ void Cmd_GhostLockdown_f( gentity_t *ent ) {
 		return;
 	}
 	id = GH_Id( ent );
-	// Loadout-specific Lockdown: Saboteur has lower cost
-	cost = ( ent->client->pers.ghostLoadout == GH_LOADOUT_SABOTEUR ) ? GH_LOCK_COST - 15 : GH_LOCK_COST;
+	// Loadout-specific Lockdown cost (shared with the miss-refund)
+	cost = GH_LockCost( ent->client->pers.ghostLoadout );
 	if ( gh_lockCdUntil[id] > level.time ) {
 		return;
 	}
@@ -759,6 +778,7 @@ void Cmd_GhostLockdown_f( gentity_t *ent ) {
 	}
 	gh_energy[id] -= cost;
 	gh_lockFlying[id] = 1;
+	gh_lockPaid[id] = cost;
 	NW_GhostBreakCloak( ent );
 	AngleVectors( ent->client->ps.viewangles, forward, right, up );
 	CalcMuzzlePoint( ent, forward, right, up, muzzle );
