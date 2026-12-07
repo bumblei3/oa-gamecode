@@ -1959,7 +1959,6 @@ void LogExit( const char *string )
 	gclient_t		*cl;
 #ifdef MISSIONPACK
 	qboolean won = qtrue;
-	team_t team = TEAM_RED;
 #endif
 	G_LogPrintf( "Exit: %s\n", string );
 
