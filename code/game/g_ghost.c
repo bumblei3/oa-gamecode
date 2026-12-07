@@ -10,6 +10,7 @@
 #define GH_ENERGY_KILL		15
 #define GH_REGEN_MS		1000
 #define GH_REGEN_AMT		4
+#define GH_DRAIN_AMT		5
 
 // Ghost Loadouts (v1.2)
 #define GH_LOADOUT_INFILTRATOR	0
@@ -20,6 +21,7 @@
 static int gh_cvar_start;
 static int gh_cvar_max;
 static int gh_cvar_regen;
+static int gh_cvar_drain = GH_DRAIN_AMT;
 static qboolean gh_announced;
 
 static void GH_ReadCvars( void ) {
@@ -33,9 +35,11 @@ static void GH_ReadCvars( void ) {
 	trap_Cvar_VariableStringBuffer( "g_ghost_regen_amt", buf, sizeof(buf) );
 	gh_cvar_regen = atoi( buf );
 	if ( gh_cvar_regen <= 0 ) gh_cvar_regen = GH_REGEN_AMT;
+	trap_Cvar_VariableStringBuffer( "g_ghost_drain_amt", buf, sizeof(buf) );
+	gh_cvar_drain = atoi( buf );
+	if ( gh_cvar_drain <= 0 ) gh_cvar_drain = GH_DRAIN_AMT;
 }
 #define GH_CLOAK_COST		25
-#define GH_CLOAK_DRAIN		5
 #define GH_AMBUSH_MS		2000
 #define GH_EMP_COST		35
 #define GH_EMP_CD		25000
@@ -233,6 +237,7 @@ void NW_GhostAnnounceKit( void ) {
 	}
 	G_Printf( "Ghost: kit ENERGY=%i (loadout %i)\n", energy, lo );
 	G_Printf( "Ghost: kit joined the Ghost team (loadout %i)\n", lo );
+	G_Printf( "Ghost: kit drain=%i/s regen=%i/s max=%i\n", gh_cvar_drain, gh_cvar_regen, gh_cvar_max );
 	/* Headless EMP-cost probe (the cast needs a live bolt, so probe here). */
 	trap_Cvar_VariableStringBuffer( "g_ghost_emptest", buf, sizeof( buf ) );
 	if ( atoi( buf ) ) {
@@ -398,7 +403,7 @@ static void GH_SyncHud( gentity_t *ent ) {
 	id = GH_Id( ent );
 	cloakLeft = 0;
 	if ( GH_Cloaked( ent ) ) {
-		cloakLeft = gh_energy[id] * 1000 / GH_CLOAK_DRAIN;
+		cloakLeft = gh_energy[id] * 1000 / gh_cvar_drain;
 		if ( cloakLeft < 1 ) {
 			cloakLeft = 1;
 		}
@@ -1053,7 +1058,7 @@ void NW_GhostFrame( void ) {
 		cloaked = GH_Cloaked( ent );
 		if ( level.time - gh_lastRegen[id] >= GH_REGEN_MS ) {
 			if ( cloaked ) {
-				gh_energy[id] -= GH_CLOAK_DRAIN;
+				gh_energy[id] -= gh_cvar_drain;
 				if ( gh_energy[id] <= 0 ) {
 					gh_energy[id] = 0;
 					NW_GhostBreakCloak( ent );

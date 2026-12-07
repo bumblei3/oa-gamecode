@@ -243,6 +243,7 @@ static cvarTable_t gameCvarTable[] = {
 	{ NULL, "g_ghost_energy_start", "60", CVAR_ARCHIVE, 0, qtrue },
 	{ NULL, "g_ghost_energy_max", "100", CVAR_ARCHIVE, 0, qtrue },
 	{ NULL, "g_ghost_regen_amt", "4", CVAR_ARCHIVE, 0, qtrue },
+	{ NULL, "g_ghost_drain_amt", "5", CVAR_ARCHIVE, 0, qtrue },
 	{ NULL, "g_ghost_cloakms", "0", CVAR_ROM, 0, qtrue },
 	{ NULL, "g_ghost_empcd", "0", CVAR_ROM, 0, qtrue },
 	{ NULL, "g_ghost_nukecd", "0", CVAR_ROM, 0, qtrue },
