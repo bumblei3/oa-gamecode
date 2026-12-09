@@ -340,7 +340,6 @@ typedef struct {
 	int         nwLegacyBoostEnd;  // time when boost expires
 	// Ghost Kit (v1.1)
 	int         ghostEnergy;       // current ghost energy
-	int         ghostSnipe;        // snipe zoom end time
 	int         ghostMultiScan;    // multi-scan damage bonus end time
 	int         ghostLoadout;      // 0=Infiltrator, 1=Saboteur, 2=Spectre
 #endif

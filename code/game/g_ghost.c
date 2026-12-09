@@ -657,7 +657,7 @@ void Cmd_GhostEmp_f( gentity_t *ent ) {
 	}
 	gh_energy[id] -= cost;
 	gh_empUntil[id] = level.time + cd;
-	G_Printf( "Ghost: EMP cast cost=%i cd=%i (loadout %i)\\n", cost, cd, ent->client->pers.ghostLoadout );
+	G_Printf( "Ghost: EMP cast cost=%i cd=%i (loadout %i)\n", cost, cd, ent->client->pers.ghostLoadout );
 	NW_GhostBreakCloak( ent );
 	AngleVectors( ent->client->ps.viewangles, forward, right, up );
 	CalcMuzzlePoint( ent, forward, right, up, muzzle );
@@ -876,7 +876,7 @@ static void GH_Detonate( gentity_t *ent, int id ) {
 		G_Damage( targ, ent, ent, dir, gh_nukePos[id], dmg, DAMAGE_RADIUS, MOD_BFG );
 	}
 	trap_SendServerCommand( -1, "cp \"NUCLEAR STRIKE\n\"" );
-	G_Printf( "Ghost: nuke detonated by %s\\n", ent->client->pers.netname );
+	G_Printf( "Ghost: nuke detonated by %s\n", ent->client->pers.netname );
 }
 
 static void GH_ScanCloak( gentity_t *det, vec3_t fwd, int *lastWarn ) {
