@@ -675,6 +675,9 @@ void weapon_railgun_fire (gentity_t *ent)
 #ifdef NEONARENA_MOD
 	if ( ambush ) {
 		tent->s.generic1 = 1;
+		if ( hits > 0 ) {
+			NW_GhostAmbushHit( ent );
+		}
 	}
 #endif
 
@@ -999,7 +1002,7 @@ void FireWeapon( gentity_t *ent )
 	if ( NW_GhostLocked( ent ) ) {
 		return;
 	}
-	NW_GhostBreakCloak( ent );
+	NW_GhostBreakCloakBy( ent, GH_BRK_SHOT );
 #endif
 
 	// track shots taken for accuracy tracking.  Grapple is not a weapon and gauntet is just not tracked

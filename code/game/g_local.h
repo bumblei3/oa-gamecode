@@ -945,6 +945,20 @@ void NW_GhostSpawn( gentity_t *ent );
 void NW_GhostFrame( void );
 void NW_GhostOnKill( gentity_t *attacker );
 void NW_GhostBreakCloak( gentity_t *ent );
+/* Why a cloak broke, for the per-wave GhostStats line (g_ghost.c). */
+#define GH_BRK_MANUAL		0
+#define GH_BRK_SHOT		1
+#define GH_BRK_DAMAGE		2
+#define GH_BRK_DRAIN		3
+#define GH_BRK_DETECTOR		4
+#define GH_BRK_ABILITY		5
+#define GH_BRK_OTHER		6
+#define GH_BRK_COUNT		7
+void NW_GhostBreakCloakBy( gentity_t *ent, int reason );
+void NW_GhostWaveStart( int wave );
+void NW_GhostWaveEnd( const char *result );
+void NW_GhostOnDeath( gentity_t *ent );
+void NW_GhostAmbushHit( gentity_t *ent );
 qboolean NW_GhostSwarmActive( void );
 qboolean NW_GhostSeesInvis( gentity_t *viewer );
 qboolean NW_GhostAmbush( gentity_t *ent );
