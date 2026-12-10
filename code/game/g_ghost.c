@@ -99,6 +99,127 @@ static int gh_lastWarn[MAX_CLIENTS];
 static int gh_turretWarn;
 static int gh_turretLastThink;
 
+/*
+ * Per-wave playtest stats: one "GhostStats:" line per human Ghost in
+ * games.log at every wave end (cleared / failed / victory), plus one
+ * "GhostWave:" header. tools/ghost-stats.py turns them into a per-kit
+ * balance table. The accounting helpers work on a ghStats_t so the
+ * g_ghost_statstest probe can drive them headless.
+ */
+#define GH_AB_CLOAK		0
+#define GH_AB_EMP		1
+#define GH_AB_LOCK		2
+#define GH_AB_NUKE		3
+#define GH_AB_SCAN		4
+#define GH_AB_COUNT		5
+
+typedef struct {
+	qboolean active;		/* counting this wave */
+	int lastTime;			/* level.time of the last tick */
+	int startTime;
+	int loadout;
+	int shots0, hits0;		/* accuracy baselines at wave start */
+	int timeMs;
+	int cloakMs;			/* time cloaked */
+	int capMs;				/* time at max energy (regen wasted) */
+	int energyMs;			/* sum of energy * ms, for the average */
+	int energyMin;
+	int kills, deaths;
+	int ambush, ambushHits;	/* 2x shots fired / landed */
+	int breaks[GH_BRK_COUNT];
+	int casts[GH_AB_COUNT];
+	int spent[GH_AB_COUNT];	/* energy, net of lockdown refunds */
+	int lockHits, lockMiss;
+	int empStuns;			/* bots stunned by this player's EMPs */
+	int reveals;			/* detector reveals */
+	int noEnergy;			/* ability presses refused for energy */
+} ghStats_t;
+
+static ghStats_t gh_stats[MAX_CLIENTS];
+static int gh_statsWave;
+static qboolean gh_waveOpen;
+
+static const char *gh_brkNames[GH_BRK_COUNT] = {
+	"manual", "shot", "dmg", "drain", "det", "abil", "other"
+};
+static const char *gh_abNames[GH_AB_COUNT] = { "cloak", "emp", "lock", "nuke", "scan" };
+
+static void GH_StBegin( ghStats_t *s, int now, int loadout, int energy, int shots, int hits ) {
+	memset( s, 0, sizeof( *s ) );
+	s->active = qtrue;
+	s->startTime = now;
+	s->lastTime = now;
+	s->loadout = loadout;
+	s->energyMin = energy;
+	s->shots0 = shots;
+	s->hits0 = hits;
+}
+
+/* Advance the clocks to `now` with the state of the last interval. */
+static void GH_StTick( ghStats_t *s, int now, int energy, int max, qboolean cloaked ) {
+	int dt;
+	if ( !s->active ) {
+		return;
+	}
+	dt = now - s->lastTime;
+	s->lastTime = now;
+	if ( dt <= 0 ) {
+		return;
+	}
+	s->timeMs += dt;
+	s->energyMs += energy * dt;
+	if ( cloaked ) {
+		s->cloakMs += dt;
+	}
+	if ( energy >= max ) {
+		s->capMs += dt;
+	}
+	if ( energy < s->energyMin ) {
+		s->energyMin = energy;
+	}
+}
+
+static void GH_StCast( ghStats_t *s, int ab, int cost ) {
+	if ( !s->active ) return;
+	s->casts[ab]++;
+	s->spent[ab] += cost;
+}
+
+static void GH_StBreak( ghStats_t *s, int reason ) {
+	if ( !s->active ) return;
+	if ( reason < 0 || reason >= GH_BRK_COUNT ) reason = GH_BRK_OTHER;
+	s->breaks[reason]++;
+}
+
+static ghStats_t *GH_St( int id ) {
+	static ghStats_t dummy;	/* inactive sink for out-of-range ids */
+	if ( id < 0 || id >= MAX_CLIENTS ) {
+		dummy.active = qfalse;
+		return &dummy;
+	}
+	return &gh_stats[id];
+}
+
+/* One key=value line; times in tenths of a second, energy average whole. */
+static void GH_StFormat( const ghStats_t *s, int wave, const char *result, int client,
+		int shots, int hits, char *out, int size ) {
+	int i, avg;
+	avg = s->timeMs > 0 ? s->energyMs / s->timeMs : s->energyMin;
+	Com_sprintf( out, size,
+		"wave=%i result=%s client=%i kit=%i time=%i t_cloak=%i t_cap=%i e_avg=%i e_min=%i "
+		"kills=%i deaths=%i shots=%i hits=%i ambush=%i ambush_hits=%i "
+		"emp_stuns=%i lock_hits=%i lock_miss=%i reveals=%i noenergy=%i",
+		wave, result, client, s->loadout, s->timeMs / 100, s->cloakMs / 100, s->capMs / 100,
+		avg, s->energyMin, s->kills, s->deaths, shots, hits, s->ambush, s->ambushHits,
+		s->empStuns, s->lockHits, s->lockMiss, s->reveals, s->noEnergy );
+	for ( i = 0; i < GH_AB_COUNT; i++ ) {
+		Q_strcat( out, size, va( " %s=%i/%i", gh_abNames[i], s->casts[i], s->spent[i] ) );
+	}
+	for ( i = 0; i < GH_BRK_COUNT; i++ ) {
+		Q_strcat( out, size, va( " brk_%s=%i", gh_brkNames[i], s->breaks[i] ) );
+	}
+}
+
 static qboolean GH_CvarOn( void ) {
 	char buf[8];
 	trap_Cvar_VariableStringBuffer( "g_neonwave_ghost", buf, sizeof(buf) );
@@ -176,12 +297,13 @@ qboolean NW_GhostAmbush( gentity_t *ent ) {
 		return qfalse;
 	}
 	gh_ambushUntil[id] = 0;
+	GH_St( id )->ambush++;
 	trap_SendServerCommand( id, "cp \"AMBUSH\n\"" );
 	GH_Sound( ent, "sound/feedback/hit.wav" );
 	return qtrue;
 }
 
-void NW_GhostBreakCloak( gentity_t *ent ) {
+void NW_GhostBreakCloakBy( gentity_t *ent, int reason ) {
 	int id;
 	if ( !ent || !ent->client ) {
 		return;
@@ -194,6 +316,7 @@ void NW_GhostBreakCloak( gentity_t *ent ) {
 		return;
 	}
 	if ( GH_Cloaked( ent ) ) {
+		GH_StBreak( GH_St( id ), reason );
 		gh_ambushUntil[id] = level.time + GH_AMBUSH_MS;
 		GH_Sound( ent, "sound/ghost_cloak_off.wav" );
 	}
@@ -204,12 +327,17 @@ void NW_GhostBreakCloak( gentity_t *ent ) {
 	}
 }
 
+void NW_GhostBreakCloak( gentity_t *ent ) {
+	NW_GhostBreakCloakBy( ent, GH_BRK_OTHER );
+}
+
 void NW_GhostReset( void ) {
 	gh_announced = qfalse;
 }
 
 static void GH_EmpCostAndCd( int loadout, int *cost, int *cd );
 static int GH_LockCost( int loadout );
+static void GH_StatsProbe( void );
 
 /* Loadout starting energy, clamped to the server-side energy max. */
 static int GH_LoadoutStartEnergy( int loadout ) {
@@ -264,6 +392,11 @@ void NW_GhostAnnounceKit( void ) {
 	if ( atoi( buf ) ) {
 		trap_Cvar_Set( "g_ghost_locktest", "0" );
 		G_Printf( "Ghost: LOCK cost=%i cd=%i (loadout %i)\n", GH_LockCost( lo ), GH_LOCK_CD, lo );
+	}
+	trap_Cvar_VariableStringBuffer( "g_ghost_statstest", buf, sizeof( buf ) );
+	if ( atoi( buf ) ) {
+		trap_Cvar_Set( "g_ghost_statstest", "0" );
+		GH_StatsProbe();
 	}
 	if ( lo == GH_LOADOUT_SPECTRE ) {
 		G_Printf( "Ghost: hint SPECTRE H emp  K lock  N nuke  M scan\n" );
@@ -326,6 +459,11 @@ void NW_GhostSpawn( gentity_t *ent ) {
 	ent->client->ps.stats[STAT_GHOST_ST] = ( ent->client->pers.ghostLoadout << 16 );
 	G_Printf( "Ghost: %s joined the Ghost team (loadout %i)\n", ent->client->pers.netname, ent->client->pers.ghostLoadout );
 	GH_PrintKitHint( ent );
+	/* Joined mid-wave: count from now. A respawn keeps the running stats. */
+	if ( gh_waveOpen && !gh_stats[id].active ) {
+		GH_StBegin( &gh_stats[id], level.time, ent->client->pers.ghostLoadout, gh_energy[id],
+			ent->client->accuracy_shots, ent->client->accuracy_hits );
+	}
 }
 
 void NW_GhostOnKill( gentity_t *attacker ) {
@@ -340,6 +478,9 @@ void NW_GhostOnKill( gentity_t *attacker ) {
 		return;
 	}
 	id = GH_Id( attacker );
+	if ( GH_St( id )->active ) {
+		GH_St( id )->kills++;
+	}
 	gh_energy[id] += GH_ENERGY_KILL;
 	if ( gh_energy[id] > gh_cvar_max ) {
 		gh_energy[id] = gh_cvar_max;
@@ -582,6 +723,9 @@ void NW_GhostEmpBurst( vec3_t origin, gentity_t *owner ) {
 		if ( dist > GH_EMP_RADIUS ) continue;
 		bot->client->ps.stats[STAT_ARMOR] = 0;
 		GH_StunBot( bot, GH_EMP_STUN );
+		if ( owner && owner->client ) {
+			GH_St( GH_Id( owner ) )->empStuns++;
+		}
 	}
 }
 
@@ -607,15 +751,17 @@ void Cmd_GhostCloak_f( gentity_t *ent ) {
 		return;
 	}
 	if ( GH_Cloaked( ent ) ) {
-		NW_GhostBreakCloak( ent );
+		NW_GhostBreakCloakBy( ent, GH_BRK_MANUAL );
 		trap_SendServerCommand( id, "cp \"DECLOAKED\n\"" );
 		return;
 	}
 	if ( gh_energy[id] < GH_CLOAK_COST ) {
+		GH_St( id )->noEnergy++;
 		trap_SendServerCommand( id, "print \"Not enough energy for cloak\n\"" );
 		return;
 	}
 	gh_energy[id] -= GH_CLOAK_COST;
+	GH_StCast( GH_St( id ), GH_AB_CLOAK, GH_CLOAK_COST );
 	gh_lastRegen[id] = level.time;
 	ent->client->ps.powerups[PW_INVIS] = level.time + 3600000;
 	trap_SendServerCommand( id, "cp \"CLOAKED\n\"" );
@@ -652,13 +798,15 @@ void Cmd_GhostEmp_f( gentity_t *ent ) {
 		return;
 	}
 	if ( gh_energy[id] < cost ) {
+		GH_St( id )->noEnergy++;
 		trap_SendServerCommand( id, "print \"Not enough energy for EMP\n\"" );
 		return;
 	}
 	gh_energy[id] -= cost;
+	GH_StCast( GH_St( id ), GH_AB_EMP, cost );
 	gh_empUntil[id] = level.time + cd;
-	G_Printf( "Ghost: EMP cast cost=%i cd=%i (loadout %i)\\n", cost, cd, ent->client->pers.ghostLoadout );
-	NW_GhostBreakCloak( ent );
+	G_Printf( "Ghost: EMP cast cost=%i cd=%i (loadout %i)\n", cost, cd, ent->client->pers.ghostLoadout );
+	NW_GhostBreakCloakBy( ent, GH_BRK_ABILITY );
 	AngleVectors( ent->client->ps.viewangles, forward, right, up );
 	CalcMuzzlePoint( ent, forward, right, up, muzzle );
 	bolt = fire_plasma( ent, muzzle, forward );
@@ -695,7 +843,15 @@ static void GH_LockRefund( gentity_t *owner ) {
 		return;
 	}
 	gh_lockFlying[id] = 0;
-	gh_energy[id] += gh_lockPaid[id] ? gh_lockPaid[id] : GH_LOCK_COST;
+	{
+		int back = gh_lockPaid[id] ? gh_lockPaid[id] : GH_LOCK_COST;
+		ghStats_t *st = GH_St( id );
+		gh_energy[id] += back;
+		if ( st->active ) {
+			st->lockMiss++;
+			st->spent[GH_AB_LOCK] -= back;
+		}
+	}
 	gh_lockPaid[id] = 0;
 	if ( gh_energy[id] > gh_cvar_max ) {
 		gh_energy[id] = gh_cvar_max;
@@ -711,6 +867,9 @@ static qboolean GH_IsTurret( gentity_t *ent ) {
 static void GH_LockTarget( gentity_t *owner, gentity_t *targ ) {
 	int oid, tid;
 	oid = GH_Id( owner );
+	if ( GH_St( oid )->active ) {
+		GH_St( oid )->lockHits++;
+	}
 	gh_lockFlying[oid] = 0;
 	gh_lockPaid[oid] = 0;
 	gh_lockCdUntil[oid] = level.time + GH_LOCK_CD;
@@ -779,13 +938,15 @@ void Cmd_GhostLockdown_f( gentity_t *ent ) {
 		return;
 	}
 	if ( gh_energy[id] < cost ) {
+		GH_St( id )->noEnergy++;
 		trap_SendServerCommand( id, "print \"Not enough energy for lockdown\n\"" );
 		return;
 	}
 	gh_energy[id] -= cost;
+	GH_StCast( GH_St( id ), GH_AB_LOCK, cost );
 	gh_lockFlying[id] = 1;
 	gh_lockPaid[id] = cost;
-	NW_GhostBreakCloak( ent );
+	NW_GhostBreakCloakBy( ent, GH_BRK_ABILITY );
 	AngleVectors( ent->client->ps.viewangles, forward, right, up );
 	CalcMuzzlePoint( ent, forward, right, up, muzzle );
 	bolt = fire_rocket( ent, muzzle, forward );
@@ -825,10 +986,12 @@ void Cmd_GhostNuke_f( gentity_t *ent ) {
 		return;
 	}
 	if ( gh_energy[id] < GH_NUKE_COST ) {
+		GH_St( id )->noEnergy++;
 		trap_SendServerCommand( id, "print \"Not enough energy for nuke (need 85)\n\"" );
 		return;
 	}
 	gh_energy[id] -= GH_NUKE_COST;
+	GH_StCast( GH_St( id ), GH_AB_NUKE, GH_NUKE_COST );
 	AngleVectors( ent->client->ps.viewangles, forward, right, up );
 	VectorCopy( ent->s.pos.trBase, muzzle );
 	muzzle[2] += ent->client->ps.viewheight;
@@ -876,7 +1039,7 @@ static void GH_Detonate( gentity_t *ent, int id ) {
 		G_Damage( targ, ent, ent, dir, gh_nukePos[id], dmg, DAMAGE_RADIUS, MOD_BFG );
 	}
 	trap_SendServerCommand( -1, "cp \"NUCLEAR STRIKE\n\"" );
-	G_Printf( "Ghost: nuke detonated by %s\\n", ent->client->pers.netname );
+	G_Printf( "Ghost: nuke detonated by %s\n", ent->client->pers.netname );
 }
 
 static void GH_ScanCloak( gentity_t *det, vec3_t fwd, int *lastWarn ) {
@@ -909,7 +1072,10 @@ static void GH_ScanCloak( gentity_t *det, vec3_t fwd, int *lastWarn ) {
 		gh_inCone[h] = 1;
 		GH_WarnLaser( det, hum, lastWarn );
 		if ( level.time - gh_coneStart[h] >= GH_WARN_MS ) {
-			NW_GhostBreakCloak( hum );
+			NW_GhostBreakCloakBy( hum, GH_BRK_DETECTOR );
+			if ( gh_stats[h].active ) {
+				gh_stats[h].reveals++;
+			}
 			gh_swarmUntil = level.time + GH_SWARM_MS;
 			gh_inCone[h] = 0;
 			gh_coneStart[h] = 0;
@@ -1089,12 +1255,18 @@ void NW_GhostFrame( void ) {
 			gh_lastRegen[id] = level.time;
 		}
 		cloaked = GH_Cloaked( ent );
+		/* stats: the interval since the last frame had this state */
+		GH_StTick( &gh_stats[id], level.time, gh_energy[id], gh_cvar_max, cloaked );
 		if ( level.time - gh_lastRegen[id] >= GH_REGEN_MS ) {
 			if ( cloaked ) {
+				int drained = gh_energy[id] < gh_cvar_drain ? gh_energy[id] : gh_cvar_drain;
 				gh_energy[id] -= gh_cvar_drain;
+				if ( gh_stats[id].active ) {
+					gh_stats[id].spent[GH_AB_CLOAK] += drained;
+				}
 				if ( gh_energy[id] <= 0 ) {
 					gh_energy[id] = 0;
-					NW_GhostBreakCloak( ent );
+					NW_GhostBreakCloakBy( ent, GH_BRK_DRAIN );
 					cloaked = qfalse;
 					trap_SendServerCommand( id, "cp \"DECLOAKED\n\"" );
 				}
@@ -1191,10 +1363,12 @@ void Cmd_GhostMultiScan_f( gentity_t *ent ) {
 		return;
 	}
 	if ( gh_energy[id] < GH_MULTISCAN_COST ) {
+		GH_St( id )->noEnergy++;
 		trap_SendServerCommand( id, "cp \"NOT ENOUGH ENERGY\n\"" );
 		return;
 	}
 	gh_energy[id] -= GH_MULTISCAN_COST;
+	GH_StCast( GH_St( id ), GH_AB_SCAN, GH_MULTISCAN_COST );
 	gh_multiCdUntil[id] = level.time + GH_MULTISCAN_CD;
 	VectorCopy( ent->r.currentOrigin, pos );
 	// Reveal all cloaked units in radius
@@ -1213,6 +1387,110 @@ void Cmd_GhostMultiScan_f( gentity_t *ent ) {
 	ent->client->pers.ghostMultiScan = level.time + 2000;
 	trap_SendServerCommand( id, "cp \"MULTI-SCAN ACTIVE\n\"" );
 	G_AddEvent( ent, EV_GENERAL_SOUND, G_SoundIndex( "sound/weapons/railgun/railgf1a.wav" ) );
+}
+
+/* ---- per-wave stats: hooks from g_neonwave.c / g_combat.c / g_weapon.c ---- */
+
+static qboolean GH_IsHumanGhost( gentity_t *ent ) {
+	return ent && ent->inuse && ent->client && !( ent->r.svFlags & SVF_BOT )
+		&& ent->client->pers.connected == CON_CONNECTED;
+}
+
+void NW_GhostWaveStart( int wave ) {
+	int i;
+	gentity_t *ent;
+	if ( !NW_GhostActive() ) {
+		return;
+	}
+	gh_statsWave = wave;
+	gh_waveOpen = qtrue;
+	for ( i = 0; i < MAX_CLIENTS; i++ ) {
+		gh_stats[i].active = qfalse;
+		ent = &g_entities[i];
+		if ( i >= level.maxclients || !GH_IsHumanGhost( ent ) ) continue;
+		GH_StBegin( &gh_stats[i], level.time, ent->client->pers.ghostLoadout, gh_energy[i],
+			ent->client->accuracy_shots, ent->client->accuracy_hits );
+	}
+}
+
+/* result: "cleared", "failed" or "victory". Logs once per open wave. */
+void NW_GhostWaveEnd( const char *result ) {
+	int i, n;
+	gentity_t *ent;
+	char line[640];
+	if ( !NW_GhostActive() || !gh_waveOpen ) {
+		return;
+	}
+	gh_waveOpen = qfalse;
+	n = 0;
+	for ( i = 0; i < level.maxclients; i++ ) {
+		ghStats_t *st = &gh_stats[i];
+		if ( !st->active ) continue;
+		ent = &g_entities[i];
+		if ( GH_IsHumanGhost( ent ) ) {
+			GH_StTick( st, level.time, gh_energy[i], gh_cvar_max, GH_Cloaked( ent ) );
+			GH_StFormat( st, gh_statsWave, result, i,
+				ent->client->accuracy_shots - st->shots0, ent->client->accuracy_hits - st->hits0,
+				line, sizeof( line ) );
+			G_LogPrintf( "GhostStats: %s\n", line );
+			n++;
+		}
+		st->active = qfalse;
+	}
+	G_LogPrintf( "GhostWave: wave=%i result=%s ghosts=%i\n", gh_statsWave, result, n );
+}
+
+void NW_GhostOnDeath( gentity_t *ent ) {
+	int id;
+	if ( !NW_GhostActive() || !ent || !ent->client ) {
+		return;
+	}
+	id = GH_Id( ent );
+	if ( GH_St( id )->active ) {
+		GH_St( id )->deaths++;
+	}
+}
+
+/* An ambush (2x) rail shot hit something. */
+void NW_GhostAmbushHit( gentity_t *ent ) {
+	if ( !NW_GhostActive() || !ent || !ent->client ) {
+		return;
+	}
+	if ( GH_St( GH_Id( ent ) )->active ) {
+		GH_St( GH_Id( ent ) )->ambushHits++;
+	}
+}
+
+/*
+ * Headless probe (g_ghost_statstest 1): a fixed, scripted wave through the
+ * same accounting and format code the live hooks use. Test 127 pins the
+ * line, so a change to the counters or the format shows up there.
+ */
+static void GH_StatsProbe( void ) {
+	ghStats_t st;
+	char line[640];
+	GH_StBegin( &st, 10000, GH_LOADOUT_SABOTEUR, 70, 5, 2 );
+	GH_StTick( &st, 12000, 70, 100, qfalse );		/* 2 s at 70 */
+	GH_StCast( &st, GH_AB_CLOAK, GH_CLOAK_COST );
+	GH_StTick( &st, 15000, 45, 100, qtrue );		/* 3 s cloaked at 45 */
+	st.spent[GH_AB_CLOAK] += 15;					/* 3 s of drain at 5/s */
+	GH_StBreak( &st, GH_BRK_SHOT );
+	st.ambush++;
+	st.ambushHits++;
+	st.kills += 2;
+	GH_StCast( &st, GH_AB_EMP, 25 );
+	st.empStuns += 3;
+	GH_StBreak( &st, GH_BRK_DETECTOR );
+	st.reveals++;
+	GH_StCast( &st, GH_AB_LOCK, 35 );
+	st.lockMiss++;
+	st.spent[GH_AB_LOCK] -= 35;					/* missed: refunded */
+	st.noEnergy++;
+	GH_StTick( &st, 20000, 0, 100, qfalse );		/* 5 s at 0 */
+	GH_StTick( &st, 21000, 100, 100, qfalse );		/* 1 s at the cap */
+	st.deaths++;
+	GH_StFormat( &st, 3, "cleared", 0, 4, 3, line, sizeof( line ) );
+	G_Printf( "GhostStats: %s\n", line );
 }
 
 #endif

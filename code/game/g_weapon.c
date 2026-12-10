@@ -556,21 +556,16 @@ void weapon_railgun_fire (gentity_t *ent)
 	int			ambush;
 #endif
 
-#ifdef NEONARENA_MOD
-	// Ghost snipe bonus: +50% damage when zoomed (using server-side zoom state)
-	if ( ent->client && ent->client->pers.ghostSnipe > level.time ) {
-		damage = damage * 3 / 2;
-	}
-	// Multi-Scan bonus: +60% damage for 2s after scan
-	if ( ent->client && ent->client->pers.ghostMultiScan > level.time ) {
-		damage = damage * 16 / 10;
-	}
-#endif
-
 	damage = 100 * s_quadFactor;
 	if(g_instantgib.integer)
 		damage = 800;
 #ifdef NEONARENA_MOD
+	// Multi-Scan bonus: +60% damage for 2s after scan. Applied after the base
+	// damage is set (it used to run before, on an uninitialized value, and
+	// the base assignment then threw the bonus away).
+	if ( ent->client && ent->client->pers.ghostMultiScan > level.time ) {
+		damage = damage * 16 / 10;
+	}
 	ambush = 0;
 	if ( NW_GhostAmbush( ent ) ) {
 		damage *= 2;
@@ -680,6 +675,9 @@ void weapon_railgun_fire (gentity_t *ent)
 #ifdef NEONARENA_MOD
 	if ( ambush ) {
 		tent->s.generic1 = 1;
+		if ( hits > 0 ) {
+			NW_GhostAmbushHit( ent );
+		}
 	}
 #endif
 
@@ -1004,7 +1002,7 @@ void FireWeapon( gentity_t *ent )
 	if ( NW_GhostLocked( ent ) ) {
 		return;
 	}
-	NW_GhostBreakCloak( ent );
+	NW_GhostBreakCloakBy( ent, GH_BRK_SHOT );
 #endif
 
 	// track shots taken for accuracy tracking.  Grapple is not a weapon and gauntet is just not tracked

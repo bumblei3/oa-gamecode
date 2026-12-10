@@ -1433,6 +1433,7 @@ void NeonWave_StartWave( int num ) {
 	if ( NW_GhostActive() ) {
 		G_Printf( "NeonWave: GHOST kit active (wave %i)\n", num );
 		NW_GhostAnnounceKit();
+		NW_GhostWaveStart( num );
 	}
 	if ( NW_GhostActive() && num >= 8 ) {
 		int nDet, d, detSkill;
@@ -1600,6 +1601,7 @@ static void NW_EnterBreak( void ) {
 		}
 	}
 	NW_SendStatus( NW_EV_CLEARED );
+	NW_GhostWaveEnd( "cleared" );
 	NeonWave_LogPayload();
 	trap_SendServerCommand( -1, va( "cp \"WAVE %i CLEARED\n\"", nw_wave ) );
 	G_Printf( "NeonWave: wave %i cleared, break %i ms\n", nw_wave, nw_breakEnd - level.time );
@@ -1708,6 +1710,7 @@ static void NW_GameOver( int event, const char *why ) {
 	// Use cached values (already computed by NW_UpdateRecords above)
 	NW_UpdateRecords();
 	NW_SendStatus( event );
+	NW_GhostWaveEnd( event == NW_EV_VICTORY ? "victory" : "failed" );
 	{
 		const nwCache_t *cache = NW_Cache();
 		G_Printf( "NeonWave: RUN STATS kills=%i bestCombo=%i time=%is\n",

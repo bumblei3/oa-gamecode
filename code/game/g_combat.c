@@ -538,6 +538,7 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 			&& !( self->r.svFlags & SVF_BOT ) ) {
 		self->client->nwDeaths++;
 		NeonWave_OnPlayerDeath( self->client );
+		NW_GhostOnDeath( self );
 	}
 #endif
 
@@ -1118,7 +1119,7 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 
 #ifdef NEONARENA_MOD
 	if ( targ->client && !( targ->r.svFlags & SVF_BOT ) && damage > 0 ) {
-		NW_GhostBreakCloak( targ );
+		NW_GhostBreakCloakBy( targ, GH_BRK_DAMAGE );
 	}
 #endif
 
