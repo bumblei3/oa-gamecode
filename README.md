@@ -1,3 +1,9 @@
+> **Hinweis zu diesem Fork:** Das ist ein Fork des OpenArena-Gamecodes (OAX) und war die Basis
+> der früheren Neon-Arena-Mod. Er ist als Submodul unter `mod/oa-gamecode` in
+> [bumblei3/neon-arena](https://github.com/bumblei3/neon-arena) eingebunden. Die Mod ruht seit
+> v0.91 (2026-10-13); entwickelt wird inzwischen das eigenständige SDL3-Spiel in `game/`.
+> Der Text unten ist die Original-README von OpenArena.
+
 # OpenArena gamecode
 ![Build status](https://github.com/openarena/gamecode/actions/workflows/main.yml/badge.svg) [![Codacy Badge](https://api.codacy.com/project/badge/Grade/90453976351f455f89d42651658fa63a)](https://www.codacy.com/app/github_43/gamecode_2?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=OpenArena/gamecode&amp;utm_campaign=Badge_Grade)
 
